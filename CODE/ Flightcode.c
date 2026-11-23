@@ -103,23 +103,26 @@ void updateOrientation(float dt) {
 }
 
 // ============== PID ==============
-float KpX = 0.7, KiX = 0.005, KdX = 0.06;
-float KpY = 0.7, KiY = 0.005, KdY = 0.06;
+float KpX = 0.4, KiX = 0.005, KdX = 0.1;
+float KpY = 0.4, KiY = 0.005, KdY = 0.1;
 float KpZ = 0.3;
 
 float pidIntegX = 0, pidIntegY = 0;
-float lastErrX = 0, lastErrY = 0;
+float lastMeasuredX = 0, lastMeasuredY = 0;
 float dFiltX = 0, dFiltY = 0;
 const float D_FILTER_ALPHA = 0.3f;
+bool pidInitialized = false;
 
-float pid(float setpoint, float measured, float &integ, float &lastErr, float &dFilt,
+float pid(float setpoint, float measured, float &integ, float &lastMeasured, float &dFilt,
            float kp, float ki, float kd, float dt) {
   float err = setpoint - measured;
   integ += err * dt;
   integ = constrain(integ, -50.0f, 50.0f);
-  float dRaw = (err - lastErr) / dt;
+
+  float dRaw = -(measured - lastMeasured) / dt;
   dFilt += D_FILTER_ALPHA * (dRaw - dFilt);
-  lastErr = err;
+  lastMeasured = measured;
+
   return kp*err + ki*integ + kd*dFilt;
 }
 
@@ -201,11 +204,10 @@ void loop() {
 
   updateOrientation(dt);
 
-/*
   if (millis() - lastPacketTime > 100) {
     input.arm = false;
   }
-*/
+
   if (!input.arm) {
     setESC(ESC_PINS[0], 1000);
     setESC(ESC_PINS[1], 1000);
@@ -213,22 +215,28 @@ void loop() {
     setESC(ESC_PINS[3], 1000);
     
     pidIntegX = 0; pidIntegY = 0;
-    Serial.println("ABORTED");
+    pidInitialized = false;
     return;
   }
 
-  float outX = -(pid(-input.x, angleY, pidIntegX, lastErrX, dFiltX, KpX, KiX, KdX, dt));
-  float outY = -(pid(input.y, angleX, pidIntegY, lastErrY, dFiltY, KpY, KiY, KdY, dt));
+  if (!pidInitialized) {
+    lastMeasuredX = angleY;
+    lastMeasuredY = angleX;
+    pidInitialized = true;
+  }
+
+  float outX = -(pid(-input.x, angleY, pidIntegX, lastMeasuredX, dFiltX, KpX, KiX, KdX, dt));
+  float outY = -(pid(input.y, angleX, pidIntegY, lastMeasuredY, dFiltY, KpY, KiY, KdY, dt));
   float outZ = KpZ * (input.z - (imu.data.gyroZ - gyroBiasZ));
 
 
   float t = input.throttle * 100;
 
   // quad-X mixing
-  float m1 = t + outY + outX - outZ;
-  float m2 = t + outY - outX + outZ;
-  float m3 = t - outY + outX + outZ;
-  float m4 = t - outY - outX - outZ;
+  float m1 = t + outY + outX + outZ;
+  float m2 = t + outY - outX - outZ;
+  float m3 = t - outY + outX - outZ;
+  float m4 = t - outY - outX + outZ;
 
   int us1 = constrain(1000 + 10 * m1, 1000, 2000);
   int us2 = constrain(1000 + 10 * m2, 1000, 2000);
