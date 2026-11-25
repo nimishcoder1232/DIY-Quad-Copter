@@ -21,31 +21,24 @@ float ly = 0;
 float rx = 0;
 float ry = 0;
 
+unsigned long lastTime;
+
 float throttle = 0.0f;
 bool armed = true;
 
-unsigned long lastTime;
-
 void setup() {
   Serial.begin(9600);
-
+  Serial.setTimeout(15);
   WiFi.mode(WIFI_STA);
+  esp_now_init();
 
-  if (esp_now_init() != ESP_OK) {
-    Serial.println("ESP-NOW init failed");
-    while (1);
-  }
-
+  memset(&peer, 0, sizeof(peer));
   memcpy(peer.peer_addr, receiverMac, 6);
   peer.channel = 0;
   peer.encrypt = false;
 
-  if (esp_now_add_peer(&peer) != ESP_OK) {
-    Serial.println("Failed to add peer");
-    while (1);
-  }
+  esp_now_add_peer(&peer);
 
-  Serial.println("Transmitter Ready");
   lastTime = millis();
 }
 
@@ -57,41 +50,44 @@ void loop() {
     String line = Serial.readStringUntil('\n');
     line.trim();
 
-    // Abort command from Python
     if (line == "ABORT") {
       Serial.println("ABORT RECEIVED");
 
       armed = false;
       throttle = 0.0f;
 
-      packet.throttle = 0.0f;
-      packet.x = 0.0f;
-      packet.y = 0.0f;
-      packet.z = 0.0f;
+      packet.throttle = 0;
+      packet.x = 0;
+      packet.y = 0;
+      packet.z = 0;
       packet.arm = false;
 
-      esp_now_send(receiverMac, (uint8_t *)&packet, sizeof(packet));
+      esp_now_send(receiverMac, (uint8_t*)&packet, sizeof(packet));
       return;
     }
 
-    // Parse joystick values: lx,ly,rx,ry
     if (sscanf(line.c_str(), "%f,%f,%f,%f", &lx, &ly, &rx, &ry) == 4) {
-
-      // Throttle controlled by right stick Y
-      if (armed && fabs(ly) > 0.1f) {
-        throttle += ly * dt;
+      if (armed) {
+        packet.throttle = throttle;   // Left stick up/down (0.0 – 0.8)
+        packet.x = rx * 20;           // Right stick left/right (roll)
+        packet.y = ry * 20;           // Right stick up/down (pitch)
+        packet.z = 0;                 // Rotation disabled````
+      } else {
+        packet.throttle = 0;
+        packet.x = 0;
+        packet.y = 0;
+        packet.z = 0;
+        packet.arm = false;
       }
 
-      throttle = constrain(throttle, 0.0f, 0.8f);
-
-      packet.throttle = throttle;
-      packet.x = rx * 20.0f;      // X angle target (deg)
-      packet.y = ry * 20.0f;      // Y angle target (deg)
-      packet.z = lx * 60.0f;     // Z rate target (deg/s)
-      packet.arm = armed;
-
-      esp_now_send(receiverMac, (uint8_t *)&packet, sizeof(packet));
+      esp_now_send(receiverMac, (uint8_t*)&packet, sizeof(packet));
     }
   }
-  delay(20);
+
+  if (armed) {
+    if (fabs(ly) > 0.1f) {
+      throttle += ly * 0.5f * dt;
+    }
+    throttle = constrain(throttle, 0.0f, 0.8f);
+  }
 }

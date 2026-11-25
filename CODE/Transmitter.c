@@ -1,7 +1,6 @@
+#include <Arduino.h>
 #include <WiFi.h>
 #include <esp_now.h>
-
-uint8_t receiverMac[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
 
 typedef struct {
   float throttle;
@@ -13,79 +12,82 @@ typedef struct {
 
 ControlPacket packet;
 
-void onSent(const uint8_t *mac, esp_now_send_status_t status) {
+uint8_t receiverMac[] = {0x30, 0xED, 0xA0, 0xA4, 0xD8, 0x38};
 
-}
+esp_now_peer_info_t peer;
+
+float lx = 0;
+float ly = 0;
+float rx = 0;
+float ry = 0;
+
+unsigned long lastTime;
+
+float throttle = 0.0f;
+bool armed = true;
 
 void setup() {
-  Serial.begin(115200);
-
+  Serial.begin(9600);
+  Serial.setTimeout(15);
   WiFi.mode(WIFI_STA);
+  esp_now_init();
 
-  if (esp_now_init() != ESP_OK) {
-    Serial.println("ESP-NOW init failed");
-    while (1) delay(10);
-  }
-
-  esp_now_register_send_cb(onSent);
-
-  esp_now_peer_info_t peer = {};
+  memset(&peer, 0, sizeof(peer));
   memcpy(peer.peer_addr, receiverMac, 6);
   peer.channel = 0;
   peer.encrypt = false;
 
-  if (esp_now_add_peer(&peer) != ESP_OK) {
-    Serial.println("Failed to add peer");
-    while (1) delay(10);
-  }
+  esp_now_add_peer(&peer);
 
-  Serial.print("ESP32 MAC: ");
-  Serial.println(WiFi.macAddress());
-
-  Serial.println("Waiting for controller data...");
+  lastTime = millis();
 }
 
 void loop() {
-  if (Serial.available()) {
+  float dt = (millis() - lastTime) / 1000.0f;
+  lastTime = millis();
 
+  if (Serial.available()) {
     String line = Serial.readStringUntil('\n');
     line.trim();
 
-    float throttle, x, y, z;
-    int arm;
+    if (line == "ABORT") {
+      Serial.println("ABORT RECEIVED");
 
-    int parsed = sscanf(
-      line.c_str(),
-      "%f,%f,%f,%f,%d",
-      &throttle,
-      &x,
-      &y,
-      &z,
-      &arm
-    );
+      armed = false;
+      throttle = 0.0f;
 
-    if (parsed == 5) {
+      packet.throttle = 0;
+      packet.x = 0;
+      packet.y = 0;
+      packet.z = 0;
+      packet.arm = false;
 
-      packet.throttle = constrain(throttle, 0.0f, 1.0f);
-      packet.x = x;
-      packet.y = y;
-      packet.z = z;
-      packet.arm = (arm != 0);
-
-      esp_now_send(
-        receiverMac,
-        (uint8_t *)&packet,
-        sizeof(packet)
-      );
-
-      Serial.printf(
-        "TX: T=%.2f X=%.2f Y=%.2f Z=%.2f ARM=%d\n",
-        packet.throttle,
-        packet.x,
-        packet.y,
-        packet.z,
-        packet.arm
-      );
+      esp_now_send(receiverMac, (uint8_t*)&packet, sizeof(packet));
+      return;
     }
+
+    if (sscanf(line.c_str(), "%f,%f,%f,%f", &lx, &ly, &rx, &ry) == 4) {
+      if (armed) {
+        packet.throttle = throttle;   // Left stick up/down (0.0 – 0.8)
+        packet.x = rx * 20;           // Right stick left/right (roll)
+        packet.y = ry * 20;           // Right stick up/down (pitch)
+        packet.z = 0;                 // Rotation disabled````
+      } else {
+        packet.throttle = 0;
+        packet.x = 0;
+        packet.y = 0;
+        packet.z = 0;
+        packet.arm = false;
+      }
+
+      esp_now_send(receiverMac, (uint8_t*)&packet, sizeof(packet));
+    }
+  }
+
+  if (armed) {
+    if (fabs(ly) > 0.1f) {
+      throttle += ly * 0.5f * dt;
+    }
+    throttle = constrain(throttle, 0.0f, 0.8f);
   }
 }
