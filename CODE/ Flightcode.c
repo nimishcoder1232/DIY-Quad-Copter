@@ -103,26 +103,23 @@ void updateOrientation(float dt) {
 }
 
 // ============== PID ==============
-float KpX = 0.4, KiX = 0.005, KdX = 0.1;
-float KpY = 0.4, KiY = 0.005, KdY = 0.1;
+float KpX = 0.7, KiX = 0.005, KdX = 0.06;
+float KpY = 0.7, KiY = 0.005, KdY = 0.06;
 float KpZ = 0.3;
 
 float pidIntegX = 0, pidIntegY = 0;
-float lastMeasuredX = 0, lastMeasuredY = 0;
+float lastErrX = 0, lastErrY = 0;
 float dFiltX = 0, dFiltY = 0;
 const float D_FILTER_ALPHA = 0.3f;
-bool pidInitialized = false;
 
-float pid(float setpoint, float measured, float &integ, float &lastMeasured, float &dFilt,
+float pid(float setpoint, float measured, float &integ, float &lastErr, float &dFilt,
            float kp, float ki, float kd, float dt) {
   float err = setpoint - measured;
   integ += err * dt;
   integ = constrain(integ, -50.0f, 50.0f);
-
-  float dRaw = -(measured - lastMeasured) / dt;
+  float dRaw = (err - lastErr) / dt;
   dFilt += D_FILTER_ALPHA * (dRaw - dFilt);
-  lastMeasured = measured;
-
+  lastErr = err;
   return kp*err + ki*integ + kd*dFilt;
 }
 
@@ -204,10 +201,11 @@ void loop() {
 
   updateOrientation(dt);
 
+/*
   if (millis() - lastPacketTime > 100) {
     input.arm = false;
   }
-
+*/
   if (!input.arm) {
     setESC(ESC_PINS[0], 1000);
     setESC(ESC_PINS[1], 1000);
@@ -215,18 +213,12 @@ void loop() {
     setESC(ESC_PINS[3], 1000);
     
     pidIntegX = 0; pidIntegY = 0;
-    pidInitialized = false;
+    Serial.println("ABORTED");
     return;
   }
 
-  if (!pidInitialized) {
-    lastMeasuredX = angleY;
-    lastMeasuredY = angleX;
-    pidInitialized = true;
-  }
-
-  float outX = -(pid(-input.x, angleY, pidIntegX, lastMeasuredX, dFiltX, KpX, KiX, KdX, dt));
-  float outY = -(pid(input.y, angleX, pidIntegY, lastMeasuredY, dFiltY, KpY, KiY, KdY, dt));
+  float outX = -(pid(-input.x, angleY, pidIntegX, lastErrX, dFiltX, KpX, KiX, KdX, dt));
+  float outY = -(pid(input.y, angleX, pidIntegY, lastErrY, dFiltY, KpY, KiY, KdY, dt));
   float outZ = KpZ * (input.z - (imu.data.gyroZ - gyroBiasZ));
 
 
